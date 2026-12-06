@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import base64
+import binascii
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
@@ -108,6 +110,16 @@ PIPELINE_STEPS: tuple[dict[str, str], ...] = (
 STEP_INDEX_BY_ID = {step["id"]: idx for idx, step in enumerate(PIPELINE_STEPS)}
 REPORTS_DIR = Path("reports")
 REPORT_FILE_PATH = REPORTS_DIR / "ml_pipeline_report.pdf"
+
+
+def _validate_pdf_bytes(pdf_bytes: bytes) -> None:
+    if not pdf_bytes:
+        raise ValueError("The generated PDF is empty.")
+    if (
+        not pdf_bytes.startswith(b"%PDF-")
+        or b"%%EOF" not in pdf_bytes[-1024:]
+    ):
+        raise ValueError("The generated file is not a valid PDF.")
 
 
 def inject_custom_css() -> None:
@@ -2325,9 +2337,15 @@ def render_report_step() -> None:
                         ),
                         project_title=REPORT_TITLE,
                     )
-                    pdf_bytes = report_generator.generate_report(
-                        output_path=REPORT_FILE_PATH
-                    )
+                    report_generator.generate_report(output_path=REPORT_FILE_PATH)
+                    if not REPORT_FILE_PATH.is_file():
+                        raise FileNotFoundError(
+                            f"Generated PDF was not found at {REPORT_FILE_PATH}."
+                        )
+                    if REPORT_FILE_PATH.stat().st_size <= 0:
+                        raise ValueError("The generated PDF is empty.")
+                    pdf_bytes = REPORT_FILE_PATH.read_bytes()
+                    _validate_pdf_bytes(pdf_bytes)
                     st.session_state["report_pdf"] = pdf_bytes
                     st.session_state["report_pdf_path"] = str(REPORT_FILE_PATH)
                     mark_step_completed("report")
@@ -2346,12 +2364,60 @@ def render_report_step() -> None:
             st.success("PDF report generated successfully.", icon=":material/check_circle:")
 
             report_path_str = st.session_state.get("report_pdf_path")
-            if report_path_str and Path(report_path_str).is_file():
-                st.iframe(
-                    Path(report_path_str),
-                    height=600,
-                    alt="Generated machine learning pipeline PDF report",
+            if not report_path_str:
+                st.warning(
+                    "The generated PDF file is unavailable for preview. "
+                    "You can still download the report below."
                 )
+            else:
+                try:
+                    report_path = Path(report_path_str)
+                    if not report_path.is_file():
+                        raise FileNotFoundError(
+                            f"Generated PDF was not found at {report_path}."
+                        )
+                    if report_path.stat().st_size <= 0:
+                        raise ValueError("The generated PDF is empty.")
+                    preview_pdf = report_path.read_bytes()
+                    _validate_pdf_bytes(preview_pdf)
+                except FileNotFoundError as error:
+                    st.warning(
+                        f"Could not find the PDF preview file: {error} "
+                        "You can still download the report below."
+                    )
+                except OSError as error:
+                    st.warning(
+                        f"Could not read the PDF preview file: {error} "
+                        "You can still download the report below."
+                    )
+                except ValueError as error:
+                    st.warning(
+                        f"Could not preview the PDF: {error} "
+                        "You can still download the report below."
+                    )
+                else:
+                    try:
+                        encoded_pdf = base64.b64encode(preview_pdf).decode("ascii")
+                    except (
+                        binascii.Error,
+                        TypeError,
+                        UnicodeError,
+                        ValueError,
+                    ) as error:
+                        st.warning(
+                            f"Could not encode the PDF for preview: {error} "
+                            "You can still download the report below."
+                        )
+                    else:
+                        st.iframe(
+                            f"data:application/pdf;base64,{encoded_pdf}",
+                            height=600,
+                            alt="Generated machine learning pipeline PDF report",
+                        )
+                        st.warning(
+                            "If your browser does not display the embedded PDF "
+                            "preview, use Download PDF Report below."
+                        )
 
             st.space("xsmall")
             btn_col, _ = st.columns([1, 2])

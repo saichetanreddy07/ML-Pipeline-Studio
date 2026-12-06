@@ -1,9 +1,8 @@
 from __future__ import annotations
 
-import base64
-import binascii
+from datetime import datetime
 from hashlib import sha256
-from io import BytesIO
+from io import BytesIO, StringIO
 from pathlib import Path
 from typing import Any
 
@@ -120,6 +119,10 @@ def _validate_pdf_bytes(pdf_bytes: bytes) -> None:
         or b"%%EOF" not in pdf_bytes[-1024:]
     ):
         raise ValueError("The generated file is not a valid PDF.")
+
+
+def _format_report_metric(value: Any) -> str:
+    return "N/A" if value is None else f"{float(value):.4f}"
 
 
 def inject_custom_css() -> None:
@@ -534,7 +537,7 @@ def invalidate_downstream_from(step_id: str) -> None:
             "new_predictions",
             "prediction_source",
             "report_pdf",
-            "report_pdf_path",
+            "report_generated_at",
         ),
         "cleaning": (
             "preprocessing_summary",
@@ -555,7 +558,7 @@ def invalidate_downstream_from(step_id: str) -> None:
             "new_predictions",
             "prediction_source",
             "report_pdf",
-            "report_pdf_path",
+            "report_generated_at",
         ),
         "preprocessing": (
             "trained_model",
@@ -573,7 +576,7 @@ def invalidate_downstream_from(step_id: str) -> None:
             "new_predictions",
             "prediction_source",
             "report_pdf",
-            "report_pdf_path",
+            "report_generated_at",
         ),
         "training": (
             "optimization_results",
@@ -585,7 +588,7 @@ def invalidate_downstream_from(step_id: str) -> None:
             "new_predictions",
             "prediction_source",
             "report_pdf",
-            "report_pdf_path",
+            "report_generated_at",
         ),
         "optimization": (
             "evaluation_results",
@@ -593,13 +596,13 @@ def invalidate_downstream_from(step_id: str) -> None:
             "new_predictions",
             "prediction_source",
             "report_pdf",
-            "report_pdf_path",
+            "report_generated_at",
         ),
         "evaluation": (
             "new_predictions",
             "prediction_source",
             "report_pdf",
-            "report_pdf_path",
+            "report_generated_at",
         ),
     }
     for key in clear_map.get(step_id, ()):
@@ -2347,7 +2350,9 @@ def render_report_step() -> None:
                     pdf_bytes = REPORT_FILE_PATH.read_bytes()
                     _validate_pdf_bytes(pdf_bytes)
                     st.session_state["report_pdf"] = pdf_bytes
-                    st.session_state["report_pdf_path"] = str(REPORT_FILE_PATH)
+                    st.session_state["report_generated_at"] = datetime.fromtimestamp(
+                        REPORT_FILE_PATH.stat().st_mtime
+                    ).astimezone()
                     mark_step_completed("report")
                 st.rerun()
             except (OSError, ValueError, TypeError) as error:
@@ -2355,82 +2360,348 @@ def render_report_step() -> None:
 
     report_pdf = st.session_state.get("report_pdf")
     if report_pdf is not None:
-        with st.container(border=True, key="card_report_pdf"):
+        with st.container(border=True, key="card_report_preview"):
             render_card_header(
                 ":material/picture_as_pdf:",
-                "Generated PDF Report",
-                "Preview the compiled PDF report below or download a copy.",
+                "Report Preview",
+                "Review the generated report summary and download the PDF when ready.",
             )
-            st.success("PDF report generated successfully.", icon=":material/check_circle:")
+            st.success(
+                "Report Generated Successfully",
+                icon=":material/check_circle:",
+            )
 
-            report_path_str = st.session_state.get("report_pdf_path")
-            if not report_path_str:
-                st.warning(
-                    "The generated PDF file is unavailable for preview. "
-                    "You can still download the report below."
+            generated_at = st.session_state.get("report_generated_at")
+            generated_at_text = (
+                generated_at.strftime("%B %d, %Y at %I:%M %p %Z")
+                if isinstance(generated_at, datetime)
+                else "Not available"
+            )
+            report_metadata = (
+                ("Report Title", REPORT_TITLE, ":material/description:"),
+                ("Date & Time Generated", generated_at_text, ":material/schedule:"),
+                (
+                    "Dataset Name",
+                    st.session_state.get("candidate_name", "Dataset"),
+                    ":material/dataset:",
+                ),
+                (
+                    "Problem Type",
+                    st.session_state["problem_type"],
+                    ":material/auto_awesome:",
+                ),
+                (
+                    "Selected Model",
+                    MODEL_DISPLAY_NAMES.get(
+                        st.session_state["model_name"],
+                        st.session_state["model_name"],
+                    ),
+                    ":material/smart_toy:",
+                ),
+                (
+                    "Optimization Method",
+                    st.session_state.get(
+                        "optimization_method_used",
+                        DEFAULT_OPTIMIZATION_METHOD,
+                    ),
+                    ":material/rocket_launch:",
+                ),
+            )
+            for start in range(0, len(report_metadata), 3):
+                metadata_cols = st.columns(3, gap="medium")
+                for col, (label, value, icon) in zip(
+                    metadata_cols,
+                    report_metadata[start : start + 3],
+                ):
+                    col.metric(
+                        label,
+                        value,
+                        icon=icon,
+                        border=True,
+                        height="stretch",
+                    )
+
+        overview = st.session_state["overview_results"]
+        dataset_details = overview.get("Dataset Info", {})
+        dataset_shape = overview.get("Shape", (0, 0))
+        missing_values = overview.get("Missing Values", {})
+        missing_count = (
+            sum(missing_values.values())
+            if isinstance(missing_values, dict)
+            else missing_values
+        )
+        preprocessing_summary = st.session_state["preprocessing_summary"]
+        with st.container(border=True, key="card_report_dataset_summary"):
+            render_card_header(
+                ":material/analytics:",
+                "Dataset Summary",
+                "Key profile and train/test split details from the generated report.",
+            )
+            dataset_cols = st.columns(5, gap="medium")
+            dataset_cols[0].metric(
+                "Rows",
+                f"{dataset_details.get('Rows', dataset_shape[0]):,}",
+                icon=":material/table_rows:",
+                border=True,
+                height="stretch",
+            )
+            dataset_cols[1].metric(
+                "Columns",
+                f"{dataset_details.get('Columns', dataset_shape[1]):,}",
+                icon=":material/view_column:",
+                border=True,
+                height="stretch",
+            )
+            dataset_cols[2].metric(
+                "Missing Values",
+                f"{int(missing_count):,}",
+                icon=":material/warning:",
+                border=True,
+                height="stretch",
+            )
+            dataset_cols[3].metric(
+                "Duplicate Rows",
+                f"{int(overview.get('Duplicate Rows', 0)):,}",
+                icon=":material/content_copy:",
+                border=True,
+                height="stretch",
+            )
+            dataset_cols[4].metric(
+                "Train/Test Split",
+                preprocessing_summary.get("split_ratio", "Not available"),
+                icon=":material/call_split:",
+                border=True,
+                height="stretch",
+            )
+
+        model_info = st.session_state["model_info"]
+        model_name = MODEL_DISPLAY_NAMES.get(
+            model_info.get("model_name", st.session_state["model_name"]),
+            model_info.get("model_name", st.session_state["model_name"]),
+        )
+        optimization_method = st.session_state.get(
+            "optimization_method_used",
+            DEFAULT_OPTIMIZATION_METHOD,
+        )
+        with st.container(border=True, key="card_report_model_summary"):
+            render_card_header(
+                ":material/smart_toy:",
+                "Model Summary",
+                "The selected model and training configuration.",
+            )
+            model_cols = st.columns(4, gap="medium")
+            model_cols[0].metric(
+                "Model Name",
+                model_name,
+                icon=":material/model_training:",
+                border=True,
+                height="stretch",
+            )
+            model_cols[1].metric(
+                "Problem Type",
+                st.session_state["problem_type"],
+                icon=":material/auto_awesome:",
+                border=True,
+                height="stretch",
+            )
+            model_cols[2].metric(
+                "Optimization Used",
+                optimization_method,
+                icon=":material/rocket_launch:",
+                border=True,
+                height="stretch",
+            )
+            model_cols[3].metric(
+                "Training Status",
+                model_info.get("training_status", "Not available"),
+                icon=":material/check_circle:",
+                border=True,
+                height="stretch",
+            )
+
+        metrics = st.session_state["evaluation_results"]
+        with st.container(border=True, key="card_report_performance"):
+            render_card_header(
+                ":material/leaderboard:",
+                "Performance Summary",
+                "Evaluation metrics from the held-out test data.",
+            )
+            if st.session_state["problem_type"] == CLASSIFICATION:
+                metrics_tab, diagnostics_tab = st.tabs(
+                    ["Performance Metrics", "Classification Diagnostics"]
                 )
+                with metrics_tab:
+                    metric_cols = st.columns(4, gap="medium")
+                    for col, (label, key, icon, _higher_is_better) in zip(
+                        metric_cols,
+                        _get_evaluation_metric_spec(CLASSIFICATION),
+                    ):
+                        col.metric(
+                            label,
+                            _format_report_metric(metrics.get(key)),
+                            icon=icon,
+                            border=True,
+                            height="stretch",
+                        )
+                with diagnostics_tab:
+                    confusion_matrix = metrics.get("Confusion Matrix")
+                    classification_report = metrics.get("Classification Report")
+                    cm_col, report_col = st.columns([1, 1.4], gap="medium")
+                    with cm_col:
+                        st.markdown("**Confusion Matrix**")
+                        if confusion_matrix is not None:
+                            if hasattr(confusion_matrix, "tolist"):
+                                confusion_matrix = confusion_matrix.tolist()
+                            st.dataframe(
+                                pd.DataFrame(confusion_matrix),
+                                width="stretch",
+                                alt="Model confusion matrix",
+                            )
+                    with report_col:
+                        st.markdown("**Classification Report**")
+                        if isinstance(classification_report, dict):
+                            report_frame = pd.DataFrame(classification_report).T
+                        elif isinstance(classification_report, str):
+                            report_frame = pd.read_fwf(
+                                StringIO(classification_report),
+                                index_col=0,
+                            )
+                        else:
+                            report_frame = pd.DataFrame()
+                        if report_frame.empty:
+                            st.info("Classification report is unavailable.")
+                        else:
+                            st.dataframe(
+                                report_frame,
+                                width="stretch",
+                                alt="Per-class precision, recall, F1 score, and support",
+                            )
             else:
-                try:
-                    report_path = Path(report_path_str)
-                    if not report_path.is_file():
-                        raise FileNotFoundError(
-                            f"Generated PDF was not found at {report_path}."
-                        )
-                    if report_path.stat().st_size <= 0:
-                        raise ValueError("The generated PDF is empty.")
-                    preview_pdf = report_path.read_bytes()
-                    _validate_pdf_bytes(preview_pdf)
-                except FileNotFoundError as error:
-                    st.warning(
-                        f"Could not find the PDF preview file: {error} "
-                        "You can still download the report below."
+                metric_cols = st.columns(4, gap="medium")
+                for col, (label, key, icon, _higher_is_better) in zip(
+                    metric_cols,
+                    _get_evaluation_metric_spec(st.session_state["problem_type"]),
+                ):
+                    col.metric(
+                        label,
+                        _format_report_metric(metrics.get(key)),
+                        icon=icon,
+                        border=True,
+                        height="stretch",
                     )
-                except OSError as error:
-                    st.warning(
-                        f"Could not read the PDF preview file: {error} "
-                        "You can still download the report below."
-                    )
-                except ValueError as error:
-                    st.warning(
-                        f"Could not preview the PDF: {error} "
-                        "You can still download the report below."
-                    )
-                else:
-                    try:
-                        encoded_pdf = base64.b64encode(preview_pdf).decode("ascii")
-                    except (
-                        binascii.Error,
-                        TypeError,
-                        UnicodeError,
-                        ValueError,
-                    ) as error:
-                        st.warning(
-                            f"Could not encode the PDF for preview: {error} "
-                            "You can still download the report below."
-                        )
-                    else:
-                        st.iframe(
-                            f"data:application/pdf;base64,{encoded_pdf}",
-                            height=600,
-                            alt="Generated machine learning pipeline PDF report",
-                        )
-                        st.warning(
-                            "If your browser does not display the embedded PDF "
-                            "preview, use Download PDF Report below."
-                        )
 
-            st.space("xsmall")
-            btn_col, _ = st.columns([1, 2])
-            with btn_col:
-                st.download_button(
-                    "Download PDF Report",
-                    data=report_pdf,
-                    file_name="ml_pipeline_report.pdf",
-                    mime="application/pdf",
-                    type="primary",
-                    icon=":material/download:",
-                    width="stretch",
+        optimization_results = st.session_state.get("optimization_results", {})
+        with st.container(border=True, key="card_report_optimization"):
+            render_card_header(
+                ":material/rocket_launch:",
+                "Optimization Summary",
+                "Hyperparameter search results, when optimization was performed.",
+            )
+            if optimization_method == DEFAULT_OPTIMIZATION_METHOD:
+                st.info("No optimization was performed.", icon=":material/info:")
+            else:
+                score = optimization_results.get("Best Score")
+                optimization_cols = st.columns([1, 1.5, 1], gap="medium")
+                optimization_cols[0].metric(
+                    "Optimization Method",
+                    optimization_method,
+                    icon=":material/tune:",
+                    border=True,
+                    height="stretch",
                 )
+                optimization_cols[2].metric(
+                    "Best Cross Validation Score",
+                    _format_report_metric(score),
+                    icon=":material/emoji_events:",
+                    border=True,
+                    height="stretch",
+                )
+                with optimization_cols[1]:
+                    with st.expander("Best Parameters", expanded=True):
+                        best_parameters = optimization_results.get("Best Parameters")
+                        if best_parameters:
+                            st.json(best_parameters)
+                        else:
+                            st.caption("No best parameters were recorded.")
+
+        prediction_frame = st.session_state.get("new_predictions")
+        if prediction_frame is not None:
+            with st.container(border=True, key="card_report_predictions"):
+                render_card_header(
+                    ":material/online_prediction:",
+                    "Prediction Summary",
+                    "Batch prediction results saved in this session.",
+                )
+                st.metric(
+                    "Number of Predictions",
+                    f"{len(prediction_frame):,}",
+                    icon=":material/format_list_numbered:",
+                    border=True,
+                )
+                prediction_source = st.session_state.get("prediction_source")
+                prediction_preview = (
+                    pd.concat(
+                        [
+                            prediction_source.reset_index(drop=True),
+                            prediction_frame.reset_index(drop=True),
+                        ],
+                        axis=1,
+                    )
+                    if prediction_source is not None
+                    else prediction_frame
+                )
+                st.dataframe(
+                    prediction_preview.head(10),
+                    hide_index=True,
+                    width="stretch",
+                    alt="Preview of the first 10 prediction results",
+                )
+                st.download_button(
+                    "Download Predictions",
+                    data=prediction_preview.to_csv(index=False).encode("utf-8"),
+                    file_name="ml_pipeline_predictions.csv",
+                    mime="text/csv",
+                    icon=":material/download:",
+                    type="secondary",
+                    width="content",
+                )
+
+        with st.container(border=True, key="card_report_information"):
+            render_card_header(
+                ":material/info:",
+                "Report Information",
+                "Sections represented in the generated report and preview.",
+            )
+            st.markdown(
+                "- Dataset Summary\n"
+                "- Cleaning Summary\n"
+                "- EDA Summary\n"
+                "- Preprocessing Summary\n"
+                "- Model Information\n"
+                "- Optimization Results\n"
+                "- Evaluation Metrics\n"
+                "- Prediction Summary"
+            )
+            st.caption(
+                "Prediction results appear in this dashboard when available; "
+                "they are not part of the current PDF report."
+            )
+
+        with st.container(border=True, key="card_report_download"):
+            render_card_header(
+                ":material/download:",
+                "Download Report",
+                "Download the PDF created by Generate Report.",
+            )
+            st.download_button(
+                "Download PDF Report",
+                data=report_pdf,
+                file_name="ml_pipeline_report.pdf",
+                mime="application/pdf",
+                type="primary",
+                icon=":material/download:",
+                width="stretch",
+            )
 
 
 def main() -> None:

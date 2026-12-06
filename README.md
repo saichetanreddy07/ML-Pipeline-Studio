@@ -39,28 +39,8 @@
 - **🚀 Hyperparameter Optimization**: Tune models using `GridSearchCV` or `RandomizedSearchCV` (5-fold CV) and inspect **Before vs. After Optimization** metrics side by side.
 - **📋 Model Evaluation**: Evaluate Classification (`Accuracy`, `Precision`, `Recall`, `F1 Score`, Confusion Matrix, Classification Report) and Regression (`MAE`, `MSE`, `RMSE`, `R² Score`, Actual vs. Predicted, Residual Distribution).
 - **🔮 Prediction on New Data**: Upload an unseen CSV dataset, generate predictions using the fitted preprocessor and final model, preview results, and download as CSV.
-- **📄 PDF Report Generation**: Generate a multi-section PDF report with ReportLab, preview it inline, and download `ml_pipeline_report.pdf`.
+- **📄 PDF Report Generation**: Generate a multi-section PDF report with ReportLab, review its dashboard summary, and download `ml_pipeline_report.pdf`.
 - **🎨 Interactive Dark-Theme Dashboard**: Fixed left workflow navigator with step gating, completion checkmarks, rounded cards, and session-state persistence across completed steps.
-
----
-
-## 📸 Screenshots
-
-### Home
-
-*(Add screenshot)*
-
-### Data Overview
-
-*(Add screenshot)*
-
-### Model Training
-
-*(Add screenshot)*
-
-### Evaluation
-
-*(Add screenshot)*
 
 ---
 
@@ -127,7 +107,7 @@ The application enforces a structured, prerequisite-gated 10-step pipeline in th
 7. **Model Optimization** — Run `None`, `GridSearchCV`, or `RandomizedSearchCV` and compare Before vs. After metrics.
 8. **Model Evaluation** — Evaluate the final model on the held-out test split with task-specific diagnostics.
 9. **Prediction** — Upload unseen CSV data, generate predictions, and export results as CSV.
-10. **Report Generator** — Compile, preview inline, and download the complete PDF pipeline report.
+10. **Report Generator** — Compile the PDF, review its dashboard summary, and download the complete pipeline report.
 
 ---
 
@@ -236,7 +216,7 @@ streamlit run main.py
 7. **Model Optimization**: Choose `None`, `GridSearchCV`, or `RandomizedSearchCV`, click **Optimize Model**, review the **Before vs. After Optimization** comparison cards, and click **Continue to Model Evaluation**.
 8. **Model Evaluation**: Click **Evaluate Model** to view final test metrics and diagnostic visuals, then proceed to **Prediction** or **Report Generator**.
 9. **Prediction**: Upload a CSV with the trained feature columns (any target column present is automatically ignored), click **Generate Predictions**, and download `ml_pipeline_predictions.csv`.
-10. **Report Generator**: Click **Generate Report** to build the PDF, preview it inside the report card, and click **Download PDF Report**.
+10. **Report Generator**: Click **Generate Report** to build the PDF and display its dashboard summary, then click **Download PDF Report** to download it.
 
 ---
 
